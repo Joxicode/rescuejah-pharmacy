@@ -1,0 +1,5 @@
+flet[web]>=1.1.2,<2
+supabase>=2.15.0
+openai>=1.60.0
+requests>=2.32.0
+python-dotenv>=1.0.1
