@@ -92,7 +92,7 @@ def login_screen(page, auth, on_login):
 
     state = {"signup": False}
 
-    def toggle(e):
+    def toggle(e=None):
         state["signup"] = not state["signup"]
 
         full_name.visible = state["signup"]
@@ -104,7 +104,7 @@ def login_screen(page, auth, on_login):
             else "Sign in"
         )
 
-        switch.text = (
+        switch.content = (
             "Already registered? Sign in"
             if state["signup"]
             else "New customer? Create an account"
@@ -120,12 +120,12 @@ def login_screen(page, auth, on_login):
 
     def submit(e):
         try:
-            if state["signup"]:
+            if not email.value or not password.value:
+                raise ValueError(
+                    "Enter your email and password."
+                )
 
-                if not email.value or not password.value:
-                    raise ValueError(
-                        "Enter your email and password."
-                    )
+            if state["signup"]:
 
                 auth.sign_up(
                     email.value.strip(),
@@ -139,14 +139,9 @@ def login_screen(page, auth, on_login):
                     "Account created. Check your email if confirmation is enabled, then sign in.",
                 )
 
-                toggle(None)
+                toggle()
 
             else:
-
-                if not email.value or not password.value:
-                    raise ValueError(
-                        "Enter your email and password."
-                    )
 
                 auth.sign_in(
                     email.value.strip(),
@@ -172,7 +167,7 @@ def login_screen(page, auth, on_login):
     )
 
     switch = ft.TextButton(
-        text="New customer? Create an account",
+        content="New customer? Create an account",
         on_click=toggle,
     )
 
