@@ -1,23 +1,33 @@
-from app.config import settings
+from config import settings
 
 class AIService:
+    def __init__(self):
+        self.client = None
+        if settings.openai_api_key:
+            try:
+                from openai import OpenAI
+                self.client = OpenAI(api_key=settings.openai_api_key)
+            except Exception:
+                self.client = None
+
     def ask(self, question):
-        if not settings.openai_api_key:
-            return "The AI assistant is not configured yet. Please contact the pharmacist for medicine-related questions."
-        try:
-            from openai import OpenAI
-            client = OpenAI(api_key=settings.openai_api_key)
-            response = client.responses.create(
-                model=settings.openai_model,
-                instructions=(
-                    "You are the general health information assistant for RescueJah Pharmacy. "
-                    "Give general educational information only. Do not diagnose, prescribe, "
-                    "recommend prescription-only medicine, or replace a licensed clinician. "
-                    "For emergencies, advise the person to seek urgent medical care. "
-                    "For medication-specific decisions, refer to a licensed pharmacist."
-                ),
-                input=question,
-            )
-            return response.output_text
-        except Exception:
-            return "I couldn't complete that request right now. Please contact a licensed pharmacist."
+        question = (question or '').strip()
+        if not question:
+            return 'Enter a question first.'
+        if not self.client:
+            return ('The AI information assistant is not configured yet. Please contact the pharmacy team. '
+                    'For urgent symptoms, seek care from a licensed healthcare professional.')
+        response = self.client.chat.completions.create(
+            model=settings.openai_model,
+            messages=[
+                {'role': 'system', 'content': (
+                    'You provide general, cautious health education only. Do not diagnose, prescribe, '
+                    'recommend prescription doses, or replace a licensed clinician or pharmacist. '
+                    'Encourage emergency care for red-flag symptoms and advise consulting a pharmacist '
+                    'before using medicines. Clearly state uncertainty.'
+                )},
+                {'role': 'user', 'content': question},
+            ],
+            max_tokens=450,
+        )
+        return response.choices[0].message.content or 'No answer was returned.'

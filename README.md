@@ -1,53 +1,77 @@
-# RescueJah Pharmacy — Flet + Python
+# RescueJah Pharmacy
 
-A separate pharmacy platform built with one Flet application. Python handles the UI and application/business logic; Supabase provides managed PostgreSQL, Auth and private Storage.
+A separate Flet + Python pharmacy application. It reuses the existing RescueJah Supabase project but stores Pharmacy data only in the `pharmacy_*` tables. It does not connect to or modify the Django Savings user table or Savings transactions.
 
-## Important scope note
-This is a working foundation, not a production-authorized online pharmacy. Payment collection, prescription file upload, full role administration, inventory-safe checkout, diagnostic result release, delivery tracking, audit trails, and production RLS policies must be completed and security-tested before real customer/patient use.
+## Project files
 
-## Architecture
-- `main.py`: Flet application entry point
-- `app/services/`: Python services for Supabase Auth, pharmacy operations and AI
-- `app/ui/`: Flet screens and theme
-- `schema.sql`: starter database schema
-- `render.yaml`: one Render web service
+This release intentionally uses root-level Python modules so imports match the repository layout:
 
-No FastAPI or separate API server is used.
+- `main.py` — Flet entry point and role routing
+- `auth.py` — Supabase Auth for Pharmacy accounts only
+- `db.py` — isolated Supabase client factory (no shared cached Auth session)
+- `pharmacy.py` — catalogue, order, prescription, diagnostic and admin data services
+- `screens.py` — customer, pharmacist and admin screens
+- `ai.py` — optional general health information assistant
+- `schema.sql` — original Pharmacy schema for reference; do not rerun it on the already configured project
+- `migrations/001_secure_order_checkout.sql` — additive secure checkout and prescription-review hardening migration
+- `render.yaml` — Render web service definition
 
-## Run locally
-1. Install Python 3.12+.
-2. Create a virtual environment.
-3. Install dependencies: `pip install -r requirements.txt`
-4. Copy `.env.example` to `.env` and fill in Supabase values.
-5. Run: `flet run main.py`
+## Important: existing Supabase project
 
-For web mode: `python main.py`
+Use the same Supabase project already containing the eight `pharmacy_*` tables and the private `pharmacy-prescriptions` Storage bucket. Do not create a new Supabase project. Do not run `schema.sql` again. The Savings application uses Django authentication and its existing tables; Pharmacy uses Supabase Auth and `pharmacy_profiles`. These identities are intentionally independent.
 
-## Supabase setup
-1. Create a NEW Supabase project named `rescuejah-pharmacy`. Do not reuse the RescueJah savings database.
-2. Open SQL Editor and run `schema.sql`.
-3. In Authentication settings, configure email confirmation and allowed redirect URLs.
-4. Create a private Storage bucket named `prescriptions` only after adding secure storage policies.
-5. Copy Project URL and anon/public key into environment variables. Never place the service-role key in the client app.
+### One-time database migration
 
-## Render
-Create one Web Service from this repository:
-- Build: `pip install -r requirements.txt`
-- Start: `python main.py` (the app binds to Render's `PORT` environment variable)
-- Add variables from `.env.example`.
-Use Render's secret environment variable fields. Never commit `.env`.
+1. Open the existing Supabase project.
+2. Open SQL Editor and create a new query.
+3. Paste and run `migrations/001_secure_order_checkout.sql` once.
+4. Confirm it completes successfully. This adds `pharmacy_create_order()` for atomic stock-checked checkout and tightens prescription review updates.
 
-## Role assignment
-New accounts are customers by default. Do not allow users to self-select pharmacist/admin roles. Set privileged roles only through a controlled administrative process after verifying staff credentials.
+The migration assumes the Pharmacy tables and helper functions already exist. It does not modify `savings_*` tables.
 
-## Production checklist
-- Add restrictive RLS policies for each role and test with separate customer/pharmacist/admin accounts.
-- Implement private prescription upload/download using signed URLs and verified MIME/size limits.
-- Implement Paystack initialization, server-side verification and signed webhook handling with idempotency. Never mark an order paid from a browser return URL alone.
-- Implement atomic stock reservation and transaction-safe checkout.
-- Add password recovery, account deactivation, audit logging and staff permissions.
-- Add secure diagnostic result upload/release.
-- Add delivery dispatch and notification integrations.
-- Obtain applicable Nigerian Pharmacy Council approvals, premises registration and superintendent pharmacist oversight before dispensing medicines online.
-- Apply Nigeria Data Protection Act requirements for health and identity data.
-- Validate medicine registration and prescription-only status; pharmacist review is mandatory where required.
+## Environment variables
+
+Set these in Render (do not commit a real `.env` file):
+
+- `SUPABASE_URL` — URL of the existing Supabase project
+- `SUPABASE_ANON_KEY` — that project's anon/public key
+- `APP_NAME` — `RescueJah Pharmacy`
+- `OPENAI_API_KEY` — optional; only needed for the general information assistant
+- `OPENAI_MODEL` — optional; defaults to `gpt-4.1-mini`
+
+Never put the Supabase service-role key in this application or in GitHub.
+
+## Local run
+
+```bash
+python -m venv .venv
+# Activate the virtual environment, then:
+pip install -r requirements.txt
+cp .env.example .env
+# Fill the local .env with your existing Supabase URL and anon key.
+python main.py
+```
+
+## Render deployment
+
+- Build command: `pip install -r requirements.txt`
+- Start command: `python main.py`
+- The app binds to Render's `PORT` environment variable.
+
+## Current feature scope
+
+Included: Pharmacy customer signup/sign-in, role-based routing, active product catalogue/search, cart, secure RPC checkout with stock decrement, customer order history, diagnostic service listing, prescription storage service, pharmacist review queue, basic admin overview, and optional general health information responses.
+
+Known limitations to complete before public launch:
+
+- Browser-based prescription file selection needs a Flet upload/FilePicker flow; the current service validates and uploads a server-accessible file path. Do not treat the text field as a finished mobile upload control.
+- Payment collection is not enabled. Orders remain `unpaid`; no order should be marked paid without verified Paystack server-side verification and webhook handling.
+- Diagnostic booking UI, delivery workflow, customer notifications, returns/refunds, and detailed audit logs are not yet complete.
+- Prescription review must be performed by a properly registered pharmacist. This app is not authorization to dispense medicines.
+- The pharmacist screen shows the stored object path but does not yet expose a signed-document viewing workflow; implement that before clinical use.
+- Role assignment must be performed by a trusted administrator in Supabase after credential verification. Never let users select privileged roles during signup.
+- Test RLS with separate customer, pharmacist, staff and admin accounts before any real patient data is used.
+
+## Regulatory and privacy readiness
+
+Before accepting real prescriptions or dispensing medicines, obtain all applicable Nigerian Pharmacy Council approvals, premises registration and superintendent pharmacist oversight; verify product registration and prescription-only status; and implement Nigeria Data Protection Act obligations for health and identity data. Use synthetic test data until the system has passed security and operational review.
