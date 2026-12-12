@@ -12,9 +12,6 @@ def main(page: ft.Page):
     page.theme_mode = ft.ThemeMode.LIGHT
     page.padding = 0
     page.bgcolor = '#F3F6FA'
-    page.scroll = ft.ScrollMode.AUTO
-    page.window_min_width = 360
-    page.window_min_height = 640
 
     try:
         auth = AuthService()
