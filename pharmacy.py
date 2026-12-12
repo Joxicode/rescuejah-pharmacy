@@ -61,10 +61,24 @@ class PharmacyService:
         result = self.db.storage.from_('pharmacy-prescriptions').create_signed_url(object_path, 300)
         return result.get('signedURL') or result.get('signedUrl') if isinstance(result, dict) else None
 
+    def _profiles(self, ids):
+        ids = list({i for i in ids if i})
+        if not ids:
+            return {}
+        try:
+            data = (self.db.table('pharmacy_profiles').select('id,full_name,phone')
+                    .in_('id', ids).execute().data or [])
+        except Exception:
+            return {}
+        return {p['id']: p for p in data}
+
     def pharmacist_queue(self):
-        return (self.db.table('pharmacy_prescriptions')
-                .select('*, pharmacy_profiles!pharmacy_prescriptions_customer_id_fkey(full_name, phone)')
+        rows = (self.db.table('pharmacy_prescriptions').select('*')
                 .eq('review_status', 'pending').order('created_at').execute().data or [])
+        names = self._profiles([r.get('customer_id') for r in rows])
+        for r in rows:
+            r['pharmacy_profiles'] = names.get(r.get('customer_id'), {})
+        return rows
 
     def review_prescription(self, prescription_id, pharmacist_id, status, notes=''):
         if status not in ('approved', 'rejected'):
@@ -110,7 +124,50 @@ class PharmacyService:
     def admin_products(self):
         return self.db.table('pharmacy_products').select('*').order('name').execute().data or []
 
+    ORDER_STATUSES = ('pending', 'confirmed', 'dispatched', 'delivered', 'cancelled')
+
+    def all_orders(self, limit=100):
+        rows = (self.db.table('pharmacy_orders')
+                .select('*, pharmacy_order_items(*, pharmacy_products(name))')
+                .order('created_at', desc=True).limit(limit).execute().data or [])
+        names = self._profiles([r.get('customer_id') for r in rows])
+        for r in rows:
+            r['customer'] = names.get(r.get('customer_id'), {})
+        return rows
+
+    def update_order_status(self, order_id, status):
+        if status not in self.ORDER_STATUSES:
+            raise ValueError('Unknown order status.')
+        data = (self.db.table('pharmacy_orders').update({'status': status})
+                .eq('id', order_id).execute().data)
+        if not data:
+            raise PermissionError('Status was not saved. Only staff/admin accounts can update orders (run migration 002).')
+        return data
+
     def save_product(self, data, product_id=None):
-        if product_id:
-            return self.db.table('pharmacy_products').update(data).eq('id', product_id).execute().data
-        return self.db.table('pharmacy_products').insert(data).execute().data
+        name = (data.get('name') or '').strip()
+        if not name:
+            raise ValueError('Enter the product name.')
+        try:
+            price = round(float(str(data.get('price')).replace(',', '')), 2)
+        except (TypeError, ValueError):
+            raise ValueError('Enter a valid price.')
+        try:
+            stock = int(str(data.get('stock_quantity') or 0).strip())
+        except ValueError:
+            raise ValueError('Stock must be a whole number.')
+        if price < 0 or stock < 0:
+            raise ValueError('Price and stock cannot be negative.')
+        clean = {
+            'name': name,
+            'description': (data.get('description') or '').strip(),
+            'price': price,
+            'stock_quantity': stock,
+            'requires_prescription': bool(data.get('requires_prescription')),
+            'is_active': bool(data.get('is_active', True)),
+        }
+        table = self.db.table('pharmacy_products')
+        result = (table.update(clean).eq('id', product_id) if product_id else table.insert(clean)).execute().data
+        if not result:
+            raise PermissionError('Product was not saved. Only admin accounts can edit the catalogue (run migration 002).')
+        return result
