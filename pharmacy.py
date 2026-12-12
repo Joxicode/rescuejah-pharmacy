@@ -26,7 +26,12 @@ class PharmacyService:
             'p_delivery_address': delivery_address.strip(),
             'p_notes': (notes or '').strip(),
         }).execute()
-        return result.data
+        order = result.data
+        if isinstance(order, list):
+            order = order[0] if order else None
+        if not order:
+            raise RuntimeError('The order could not be created. Please try again.')
+        return order
 
     def customer_orders(self, user_id):
         return (self.db.table('pharmacy_orders')
@@ -54,7 +59,7 @@ class PharmacyService:
 
     def prescription_signed_url(self, object_path):
         result = self.db.storage.from_('pharmacy-prescriptions').create_signed_url(object_path, 300)
-        return result.get('signedURL') or result.get('signedUrl')
+        return result.get('signedURL') or result.get('signedUrl') if isinstance(result, dict) else None
 
     def pharmacist_queue(self):
         return (self.db.table('pharmacy_prescriptions')
@@ -64,21 +69,31 @@ class PharmacyService:
     def review_prescription(self, prescription_id, pharmacist_id, status, notes=''):
         if status not in ('approved', 'rejected'):
             raise ValueError('Choose approved or rejected.')
-        return (self.db.table('pharmacy_prescriptions').update({
+        data = (self.db.table('pharmacy_prescriptions').update({
             'review_status': status, 'reviewed_by': pharmacist_id,
             'review_notes': (notes or '').strip()
         }).eq('id', prescription_id).execute().data)
+        if not data:
+            # RLS silently filters rows you may not update; do not report success.
+            raise PermissionError('Review was not saved. Your account may not be allowed to review prescriptions.')
+        return data
 
     def diagnostic_services(self):
         return (self.db.table('pharmacy_diagnostic_services').select('*')
                 .eq('is_active', True).order('name').execute().data or [])
 
     def book_diagnostic(self, customer_id, service_id, preferred_date, location, notes=''):
-        if date.fromisoformat(str(preferred_date)) < date.today():
+        try:
+            chosen = date.fromisoformat(str(preferred_date).strip())
+        except ValueError:
+            raise ValueError('Enter the date as YYYY-MM-DD.')
+        if chosen < date.today():
             raise ValueError('Choose today or a future date.')
+        location = location or ''
+        notes = notes or ''
         return self.db.table('pharmacy_diagnostic_bookings').insert({
             'customer_id': customer_id, 'service_id': service_id,
-            'preferred_date': str(preferred_date), 'location': location.strip(),
+            'preferred_date': chosen.isoformat(), 'location': location.strip(),
             'notes': notes.strip(), 'status': 'requested'
         }).execute().data
 
