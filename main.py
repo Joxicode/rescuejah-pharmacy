@@ -10,14 +10,15 @@ from ai import AIService
 from auth import AuthService
 from client_screens import customer_home
 from config import settings
+from logo_assets import write_default_assets
 from pharmacy import PharmacyService
 from screens import login_screen, pharmacist_dashboard
 from ui import BLUE, NAVY, WHITE, WHITE70, logo
 
 BG = '#F3F6FA'
 
-# Logo files can sit directly next to main.py (no folders needed on GitHub). At startup they are
-# copied into the folder layout Flet expects. An 'assets' folder, if present, is used too.
+# The built-in logo (logo_assets.py) is written at start-up. Your own PNGs placed next to main.py, or in an
+# 'assets' folder, replace it automatically.
 ASSET_MAP = {
     'favicon.png': 'favicon.png',
     'logo.png': 'logo.png',
@@ -34,6 +35,7 @@ def prepare_assets():
     here = os.path.dirname(os.path.abspath(__file__))
     target = os.path.join(tempfile.gettempdir(), 'rescuejah_assets')
     os.makedirs(os.path.join(target, 'icons'), exist_ok=True)
+    write_default_assets(target)            # built-in logo, no image upload needed
     nested = os.path.join(here, 'assets')
     if os.path.isdir(nested):
         shutil.copytree(nested, target, dirs_exist_ok=True)
