@@ -8,10 +8,7 @@ from pharmacy import PharmacyService
 from ai import AIService
 from ui import notify
 
-# Existing login and pharmacist screens
-from screens import login_screen, pharmacist_dashboard, notify
-
-# Dedicated admin and customer screens
+from screens import login_screen, pharmacist_dashboard
 from admin_screens import admin_dashboard
 from client_screens import customer_home
 
@@ -22,7 +19,7 @@ def main(page: ft.Page):
     page.padding = 0
     page.bgcolor = "#F3F6FA"
 
-    # Initialize authentication
+    # Create an isolated authentication client for this page session.
     try:
         auth = AuthService()
 
@@ -43,8 +40,8 @@ def main(page: ft.Page):
                         ),
                         ft.Text(str(exc)),
                         ft.Text(
-                            "Add the required Supabase URL and anon key "
-                            "to your Render environment settings."
+                            "Check SUPABASE_URL and SUPABASE_ANON_KEY "
+                            "in your Render environment settings."
                         ),
                     ],
                     alignment=ft.MainAxisAlignment.CENTER,
@@ -57,18 +54,21 @@ def main(page: ft.Page):
         )
         return
 
-    # Initialize application services
+    # Services belong to this user's page session.
     pharmacy = PharmacyService(auth.client)
     ai = AIService()
 
-    # Logout handler
     def logout():
         auth.sign_out()
         login_screen(page, auth, on_login)
 
-    # Dashboard routing after successful login
     def on_login(profile):
-        role = profile.get("role", "customer")
+        if not profile:
+            notify(page, "Your pharmacy profile could not be loaded.")
+            login_screen(page, auth, on_login)
+            return
+
+        role = (profile.get("role") or "customer").lower()
 
         if role == "admin":
             admin_dashboard(
@@ -97,8 +97,21 @@ def main(page: ft.Page):
                 auth
             )
 
-    # Display login screen
-    login_screen(page, auth, on_login)
+    # Restore an existing authenticated session if possible.
+    if auth.user:
+        try:
+            profile = auth.current_profile()
+
+            if profile:
+                on_login(profile)
+            else:
+                login_screen(page, auth, on_login)
+
+        except Exception:
+            login_screen(page, auth, on_login)
+
+    else:
+        login_screen(page, auth, on_login)
 
 
 if __name__ == "__main__":
