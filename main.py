@@ -4,7 +4,10 @@ from config import settings
 from auth import AuthService
 from pharmacy import PharmacyService
 from ai import AIService
-from screens import login_screen, customer_home, pharmacist_dashboard, admin_dashboard, notify
+from admin_screens import admin_dashboard
+from client_screens import customer_home
+from screens import login_screen, pharmacist_dashboard
+from ui import notify
 
 
 def main(page: ft.Page):
