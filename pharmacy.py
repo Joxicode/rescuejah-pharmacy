@@ -131,6 +131,7 @@ class PharmacyService:
             'pending_payments': self._count('pharmacy_payments', status='pending'),
             'customers': self._count('pharmacy_profiles', role='customer'),
             'unread_support': self.unread_support_admin(),
+            'new_bookings': self._count('pharmacy_diagnostic_bookings', status='requested'),
         }
 
     def admin_products(self):
@@ -348,3 +349,27 @@ class PharmacyService:
         return self.db.table('pharmacy_support_messages').insert({
             'customer_id': customer_id, 'sender_id': admin_id, 'sender_role': 'admin',
             'body': body[:2000]}).execute().data
+
+    # ------------------------------------------------------------ admin: diagnostic bookings
+    BOOKING_STATUSES = ('requested', 'confirmed', 'completed', 'cancelled')
+
+    def all_bookings(self, limit=200):
+        table = self.db.table('pharmacy_diagnostic_bookings')
+        try:
+            rows = (table.select('*, pharmacy_diagnostic_services(name)')
+                    .order('created_at', desc=True).limit(limit).execute().data or [])
+        except Exception:
+            rows = table.select('*').limit(limit).execute().data or []
+        names = self._profiles([r.get('customer_id') for r in rows])
+        for r in rows:
+            r['customer'] = names.get(r.get('customer_id'), {})
+        return rows
+
+    def update_booking_status(self, booking_id, status):
+        if status not in self.BOOKING_STATUSES:
+            raise ValueError('Unknown booking status.')
+        data = (self.db.table('pharmacy_diagnostic_bookings').update({'status': status})
+                .eq('id', booking_id).execute().data)
+        if not data:
+            raise PermissionError('Booking was not updated. Run migration 004 so staff can manage bookings.')
+        return data
