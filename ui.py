@@ -10,6 +10,8 @@ BG = '#F3F6FA'
 MUTED = ft.Colors.BLUE_GREY_600
 WHITE = ft.Colors.WHITE
 RED = ft.Colors.RED_700
+# Flet 0.x calls it WHITE70, Flet 1.x WHITE_70; fall back to a hex value if neither exists.
+WHITE70 = getattr(ft.Colors, 'WHITE_70', None) or getattr(ft.Colors, 'WHITE70', None) or '#B3FFFFFF'
 
 STATUS_COLORS = {
     'pending': ft.Colors.ORANGE_700, 'confirmed': ft.Colors.BLUE_700,
@@ -17,7 +19,8 @@ STATUS_COLORS = {
     'cancelled': ft.Colors.RED_700, 'paid': ft.Colors.GREEN_700,
     'unpaid': ft.Colors.BLUE_GREY_500, 'verifying': ft.Colors.ORANGE_700,
     'rejected': ft.Colors.RED_700, 'approved': ft.Colors.GREEN_700,
-    'requested': ft.Colors.ORANGE_700,
+    'requested': ft.Colors.ORANGE_700, 'processing': ft.Colors.BLUE_700,
+    'ready': ft.Colors.TEAL_700, 'shipped': ft.Colors.INDIGO_600,
 }
 
 
@@ -176,7 +179,7 @@ def bubble(text, mine, when=''):
     return ft.Row([ft.Container(
         content=ft.Column([
             ft.Text(text, color=WHITE if mine else NAVY, selectable=True),
-            ft.Text(when, size=10, color=ft.Colors.WHITE70 if mine else ft.Colors.BLUE_GREY_400),
+            ft.Text(when, size=10, color=WHITE70 if mine else ft.Colors.BLUE_GREY_400),
         ], spacing=2, tight=True),
         bgcolor=BLUE if mine else WHITE, padding=10, border_radius=14, width=width)],
         alignment=ft.MainAxisAlignment.END if mine else ft.MainAxisAlignment.START)
