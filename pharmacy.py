@@ -237,17 +237,33 @@ class PharmacyService:
         return (self.db.table('pharmacy_reminders').select('*').eq('user_id', user_id)
                 .order('remind_time').execute().data or [])
 
+    @staticmethod
+    def parse_time(text):
+        """Accepts 08:30, 8:30, 8:30 pm, 8pm, 20:15 and returns 'HH:MM'."""
+        import re
+        m = re.fullmatch(r'\s*(\d{1,2})(?::(\d{2}))?\s*([ap]m)?\s*', str(text or ''), re.IGNORECASE)
+        if not m:
+            raise ValueError('Enter the time like 08:30, 8:30 pm or 20:15.')
+        hour, minute, ampm = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or '').lower()
+        if ampm:
+            if not 1 <= hour <= 12:
+                raise ValueError('With am/pm the hour must be between 1 and 12.')
+            hour = (hour % 12) + (12 if ampm == 'pm' else 0)
+        if hour > 23 or minute > 59:
+            raise ValueError('That is not a valid time.')
+        return f'{hour:02d}:{minute:02d}'
+
     def add_reminder(self, user_id, title, remind_time, note=''):
         title = (title or '').strip()
-        remind_time = (remind_time or '').strip()
         if not title:
             raise ValueError('Enter what to be reminded about.')
-        parts = remind_time.split(':')
-        if len(parts) != 2 or not all(p.isdigit() for p in parts) or not (0 <= int(parts[0]) < 24 and 0 <= int(parts[1]) < 60):
-            raise ValueError('Enter the time as HH:MM, for example 08:30.')
-        return self.db.table('pharmacy_reminders').insert({
-            'user_id': user_id, 'title': title, 'note': (note or '').strip(),
-            'remind_time': f'{int(parts[0]):02d}:{int(parts[1]):02d}'}).execute().data
+        at = self.parse_time(remind_time)
+        data = self.db.table('pharmacy_reminders').insert({
+            'user_id': user_id, 'title': title[:120], 'note': (note or '').strip()[:300],
+            'remind_time': at}).execute().data
+        if not data:
+            raise PermissionError('The reminder was not saved. Run migration 003 in Supabase.')
+        return data
 
     def set_reminder_active(self, reminder_id, active):
         return self.db.table('pharmacy_reminders').update({'is_active': bool(active)}) \
