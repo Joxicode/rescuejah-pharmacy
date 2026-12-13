@@ -20,7 +20,7 @@ STATUS_COLORS = {
     'unpaid': ft.Colors.BLUE_GREY_500, 'verifying': ft.Colors.ORANGE_700,
     'rejected': ft.Colors.RED_700, 'approved': ft.Colors.GREEN_700,
     'requested': ft.Colors.ORANGE_700, 'processing': ft.Colors.BLUE_700,
-    'ready': ft.Colors.TEAL_700, 'shipped': ft.Colors.INDIGO_600,
+    'ready': ft.Colors.TEAL_700, 'completed': ft.Colors.GREEN_700, 'shipped': ft.Colors.INDIGO_600,
 }
 
 
