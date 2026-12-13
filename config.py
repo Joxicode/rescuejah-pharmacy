@@ -20,6 +20,7 @@ class Settings:
     bank_name: str = os.getenv('BANK_NAME', 'Demo Bank')
     bank_account_name: str = os.getenv('BANK_ACCOUNT_NAME', 'RescueJah Pharmacy (Demo)')
     bank_account_number: str = os.getenv('BANK_ACCOUNT_NUMBER', '0123456789')
+    timezone: str = os.getenv('TIMEZONE', 'Africa/Lagos')
     environment: str = os.getenv('ENVIRONMENT', 'production')
 
 
