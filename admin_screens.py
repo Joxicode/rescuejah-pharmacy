@@ -14,6 +14,10 @@ NEXT_STATUS = {
     'dispatched': [('Mark delivered', 'delivered')],   # older orders
 }
 CLOSED = ('delivered', 'cancelled')
+NEXT_BOOKING = {
+    'requested': [('Confirm', 'confirmed'), ('Decline', 'cancelled')],
+    'confirmed': [('Mark completed', 'completed'), ('Cancel', 'cancelled')],
+}
 
 
 def admin_dashboard(page, user, pharmacy, logout, auth=None):
@@ -50,10 +54,13 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
     def load_dashboard(e=None):
         raw = pharmacy.admin_summary()
         d = {k: raw.get(k, 0) for k in
-             ('orders', 'pending', 'revenue', 'customers', 'pending_payments', 'unread_support', 'low_stock')}
+             ('orders', 'pending', 'revenue', 'customers', 'pending_payments', 'unread_support', 'low_stock',
+              'new_bookings')}
 
         pay_stat = stat_card('Payments to confirm', d['pending_payments'], ft.Icons.PAYMENTS, ft.Colors.ORANGE_700)
         pay_stat.on_click = lambda ev: go_orders(1)
+        book_stat = stat_card('New bookings', d['new_bookings'], ft.Icons.BIOTECH, ft.Colors.TEAL_700)
+        book_stat.on_click = lambda ev: go_orders(2)
         msg_stat = stat_card('Unread messages', d['unread_support'], ft.Icons.SUPPORT_AGENT, ft.Colors.PURPLE_600)
         msg_stat.on_click = lambda ev: open_inbox()
         recent = [order_card(o) for o in pharmacy.all_orders(limit=5)]
@@ -70,7 +77,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                 stat_card('Pending orders', d['pending'], ft.Icons.PENDING_ACTIONS, ft.Colors.ORANGE_700),
                 stat_card('Paid revenue', money(d['revenue']), ft.Icons.ACCOUNT_BALANCE_WALLET, ft.Colors.GREEN_700),
                 stat_card('Customers', d['customers'], ft.Icons.PEOPLE, BLUE),
-                pay_stat, msg_stat,
+                pay_stat, book_stat, msg_stat,
                 stat_card('Low-stock items', d['low_stock'], ft.Icons.WARNING_AMBER, ft.Colors.RED_700),
             ], wrap=True, spacing=12, run_spacing=12),
             ft.Row([heading('Recent orders', 16), text_button('See all', lambda ev: go_orders(0))],
@@ -161,14 +168,56 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                                  [empty_state(ft.Icons.PAYMENTS, 'No payments submitted yet.')]
         page.update()
 
+    # ---- diagnostic bookings
+    bookings_list = ft.Column(spacing=10)
+
+    def change_booking(booking_id, status):
+        try:
+            pharmacy.update_booking_status(booking_id, status)
+            notify(page, f'Booking marked {status}.')
+            load_bookings()
+            load_counts()
+        except Exception as ex:
+            notify(page, str(ex), True)
+
+    def booking_card(b):
+        customer = b.get('customer') or {}
+        service = (b.get('pharmacy_diagnostic_services') or {}).get('name') or 'Diagnostic service'
+        status = b.get('status') or 'requested'
+        body = [
+            ft.Row([ft.Text(service, weight=ft.FontWeight.BOLD, expand=True),
+                    pill(status, STATUS_COLORS.get(status, BLUE))]),
+            ft.Text(f"{customer.get('full_name') or 'Customer'} · {customer.get('phone') or 'No phone'}",
+                    size=12, color=MUTED),
+            ft.Text(f"Preferred date: {b.get('preferred_date') or '-'}", size=13),
+            ft.Text(f"Location: {b.get('location') or '-'}", size=12),
+            ft.Text(f"Notes: {b.get('notes')}", size=12, color=MUTED, visible=bool(b.get('notes'))),
+            ft.Text(f"Requested {fmt_dt(b.get('created_at'))}", size=11, color=MUTED),
+        ]
+        buttons = []
+        for label, nxt in NEXT_BOOKING.get(status, []):
+            make = primary_button if nxt not in ('cancelled',) else outline_button
+            buttons.append(make(label, lambda ev, bid=b['id'], s=nxt: change_booking(bid, s)))
+        if buttons:
+            body.append(ft.Row(buttons, wrap=True, spacing=8))
+        return card(ft.Column(body, spacing=4))
+
+    @guard
+    def load_bookings(e=None):
+        rows = pharmacy.all_bookings()
+        rows.sort(key=lambda b: b.get('status') != 'requested')   # new requests first
+        bookings_list.controls = [booking_card(b) for b in rows] or \
+                                 [empty_state(ft.Icons.BIOTECH, 'No diagnostic bookings yet.')]
+        page.update()
+
     orders_body = ft.Container(content=tab_view(orders_list), expand=True)
 
     def show_orders(index):
-        orders_body.content = tab_view(orders_list) if index == 0 else tab_view(payments_list)
+        orders_body.content = tab_view([orders_list, payments_list, bookings_list][index])
         page.update()
-        (load_orders if index == 0 else load_payments)()
+        [load_orders, load_payments, load_bookings][index]()
 
-    orders_bar = ChipBar(page, ['Active orders', 'Payments'], show_orders)
+    orders_bar = ChipBar(page, ['Active orders', 'Payments', 'Bookings'], show_orders)
     orders_view = ft.Column([orders_bar.control, orders_body], expand=True, spacing=10)
 
     def load_orders_tab():
