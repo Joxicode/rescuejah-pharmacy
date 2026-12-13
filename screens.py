@@ -3,7 +3,7 @@ import flet as ft
 
 from admin_screens import admin_dashboard  # noqa: F401  (re-exported)
 from client_screens import customer_home  # noqa: F401  (re-exported)
-from ui import (BLUE, MUTED, NAVY, WHITE, build_shell, card, empty_state, fmt_dt, heading, notify,  # noqa: F401
+from ui import (logo, BLUE, MUTED, NAVY, WHITE, build_shell, card, empty_state, fmt_dt, heading, notify,  # noqa: F401
                 outline_button, primary_button, set_label, short_id, tab_view, text_button)
 
 
@@ -45,10 +45,9 @@ def login_screen(page, auth, on_login):
     box = ft.Container(
         width=420, padding=28, border_radius=18, bgcolor=WHITE,
         content=ft.Column([
-            ft.Icon(ft.Icons.LOCAL_PHARMACY, size=54, color=BLUE),
+            logo(76),
             ft.Text('RescueJah Pharmacy', size=26, weight=ft.FontWeight.BOLD, color=NAVY),
             status, full_name, phone, email, password, action, switch,
-            ft.Text('Your account is separate from RescueJah Savings.', size=11, color=ft.Colors.BLUE_GREY_500),
         ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=14, scroll=ft.ScrollMode.AUTO),
     )
     page.controls.clear()
