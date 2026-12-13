@@ -17,10 +17,16 @@ NEXT_STATUS = {
         ("Cancel", "cancelled"),
     ],
     "confirmed": [
-        ("Dispatch", "dispatched"),
+        ("Start processing", "processing"),
         ("Cancel", "cancelled"),
     ],
-    "dispatched": [
+    "processing": [
+        ("Mark ready", "ready"),
+    ],
+    "ready": [
+        ("Dispatch", "shipped"),
+    ],
+    "shipped": [
         ("Mark delivered", "delivered"),
     ],
 }
@@ -33,6 +39,10 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
     uid = user["id"]
     S = {}
 
+    # =====================================================
+    # GENERAL HELPERS
+    # =====================================================
+
     def shell():
         return S["shell"]
 
@@ -44,11 +54,23 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                 notify(page, str(ex), True)
         return run
 
-    def refresh():
+    def safe_update():
         try:
             page.update()
         except Exception:
             pass
+
+    def safe_money(value):
+        try:
+            return money(value or 0)
+        except Exception:
+            return money(0)
+
+    def safe_short_id(value):
+        try:
+            return short_id(value or "")
+        except Exception:
+            return str(value or "")[:8]
 
     def load_counts():
         try:
@@ -60,9 +82,9 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
         except Exception:
             pass
 
-    # =========================================================
+    # =====================================================
     # DASHBOARD
-    # =========================================================
+    # =====================================================
 
     dash = ft.Column(
         spacing=12,
@@ -71,13 +93,36 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH
     )
 
+    orders_bar = None
+
     def go_orders(index=0):
         shell().select(1)
-        orders_bar.pick(index)
+
+        if orders_bar:
+            orders_bar.pick(index)
+
+    def open_inbox():
+        shell().open_page(
+            "Support inbox",
+            inbox_view,
+            load_inbox
+        )
 
     @guard
     def load_dashboard(e=None):
+
         data = pharmacy.admin_summary()
+
+        # Defensive defaults in case an optional metric is absent.
+        data = {
+            "orders": data.get("orders", 0),
+            "pending": data.get("pending", 0),
+            "revenue": data.get("revenue", 0),
+            "customers": data.get("customers", 0),
+            "pending_payments": data.get("pending_payments", 0),
+            "unread_support": data.get("unread_support", 0),
+            "low_stock": data.get("low_stock", 0),
+        }
 
         payment_stat = stat_card(
             "Payments to confirm",
@@ -142,7 +187,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                     ),
                     stat_card(
                         "Paid revenue",
-                        money(data["revenue"]),
+                        safe_money(data["revenue"]),
                         ft.Icons.ACCOUNT_BALANCE_WALLET,
                         ft.Colors.GREEN_700
                     ),
@@ -190,14 +235,15 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
         page.update()
         load_counts()
 
-    # =========================================================
+    # =====================================================
     # ORDERS AND PAYMENTS
-    # =========================================================
+    # =====================================================
 
     orders_list = ft.Column(spacing=10)
     payments_list = ft.Column(spacing=10)
 
     def change_status(order_id, status):
+
         try:
             pharmacy.update_order_status(
                 order_id,
@@ -206,7 +252,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
 
             notify(
                 page,
-                f"Order marked {status}."
+                f"Order marked {status.replace('_', ' ')}."
             )
 
             load_orders()
@@ -215,11 +261,13 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
             notify(page, str(ex), True)
 
     def status_buttons(order):
+
         buttons = []
 
         for label, next_status in NEXT_STATUS.get(
             order.get("status"), []
         ):
+
             action = (
                 primary_button
                 if next_status != "cancelled"
@@ -240,12 +288,15 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
 
     @guard
     def load_orders(e=None):
+
+        orders = pharmacy.all_orders()
+
         rows = [
             order_card(
                 order,
                 status_buttons(order)
             )
-            for order in pharmacy.all_orders()
+            for order in orders
             if order.get("status") not in CLOSED
         ]
 
@@ -259,6 +310,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
         page.update()
 
     def review_payment(payment, confirm, note=""):
+
         try:
             pharmacy.review_payment(
                 payment["id"],
@@ -289,6 +341,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
 
         def reject(e):
             close_dialog(page, dialog)
+
             review_payment(
                 payment,
                 False,
@@ -308,7 +361,10 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                     "Cancel",
                     lambda e: close_dialog(page, dialog)
                 ),
-                primary_button("Reject", reject)
+                primary_button(
+                    "Reject",
+                    reject
+                )
             ]
         )
 
@@ -317,26 +373,39 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
     def payment_card(payment, with_actions=True):
 
         customer = payment.get("customer") or {}
+        order = payment.get("pharmacy_orders") or {}
+
         pending = payment.get("status") == "pending"
+
+        order_id = (
+            payment.get("order_id")
+            or order.get("id")
+            or ""
+        )
+
+        amount = (
+            payment.get("amount")
+            or order.get("total_amount")
+            or 0
+        )
+
+        status = payment.get("status") or "unknown"
 
         status_key = {
             "pending": "verifying"
-        }.get(
-            payment.get("status"),
-            payment.get("status")
-        )
+        }.get(status, status)
 
         body = [
             ft.Row(
                 [
                     ft.Text(
-                        money(payment["amount"]),
+                        safe_money(amount),
                         weight=ft.FontWeight.BOLD,
                         size=16,
                         expand=True
                     ),
                     pill(
-                        payment["status"],
+                        status.replace("_", " ").title(),
                         STATUS_COLORS.get(status_key, BLUE)
                     )
                 ]
@@ -350,15 +419,15 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
             ),
 
             ft.Text(
-                f"Order #{short_id(payment['order_id'])}"
-                f" · Narration RJ-{short_id(payment['order_id']).upper()}",
+                f"Order #{safe_short_id(order_id)}"
+                f" · Narration RJ-{safe_short_id(order_id).upper()}",
                 size=12
             ),
 
             ft.Text(
                 f"Paid from: {payment.get('payer_name') or '-'}"
                 + (
-                    f" · Ref: {payment['reference']}"
+                    f" · Ref: {payment.get('reference')}"
                     if payment.get("reference")
                     else ""
                 ),
@@ -366,13 +435,13 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
             ),
 
             ft.Text(
-                fmt_dt(payment["created_at"]),
+                fmt_dt(payment.get("created_at")),
                 size=11,
                 color=MUTED
             ),
 
             ft.Text(
-                f"Note: {payment['admin_note']}",
+                f"Note: {payment.get('admin_note')}",
                 size=12,
                 color=MUTED,
                 visible=bool(payment.get("admin_note"))
@@ -380,6 +449,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
         ]
 
         if pending and with_actions:
+
             body.append(
                 ft.Row(
                     [
@@ -430,6 +500,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
     )
 
     def show_orders(index):
+
         orders_body.content = (
             tab_view(orders_list)
             if index == 0
@@ -461,11 +532,13 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
     def load_orders_tab():
         show_orders(orders_bar.index)
 
-    # =========================================================
+    # =====================================================
     # PRODUCTS
-    # =========================================================
+    # =====================================================
 
     products_col = ft.Column(spacing=10)
+
+    cache = {"products": []}
 
     product_search = ft.TextField(
         hint_text="Search products",
@@ -474,8 +547,6 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
         border_radius=12,
         on_change=lambda e: render_products()
     )
-
-    cache = {"products": []}
 
     def product_dialog(product=None):
 
@@ -493,13 +564,14 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
 
         price = ft.TextField(
             label="Price (₦)",
-            value=str(product["price"]) if product else "",
+            value=str(product.get("price") or "")
+            if product else "",
             keyboard_type=ft.KeyboardType.NUMBER
         )
 
         stock = ft.TextField(
             label="Stock quantity",
-            value=str(product["stock_quantity"])
+            value=str(product.get("stock_quantity") or 0)
             if product else "0",
             keyboard_type=ft.KeyboardType.NUMBER
         )
@@ -524,6 +596,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
         )
 
         def save(e):
+
             try:
                 pharmacy.save_product(
                     {
@@ -534,7 +607,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                         "requires_prescription": prescription.value,
                         "is_active": active.value
                     },
-                    product["id"] if product else None
+                    product.get("id") if product else None
                 )
 
                 close_dialog(page, dialog)
@@ -569,7 +642,10 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                     "Cancel",
                     lambda e: close_dialog(page, dialog)
                 ),
-                primary_button("Save", save)
+                primary_button(
+                    "Save",
+                    save
+                )
             ]
         )
 
@@ -623,11 +699,11 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                             ft.Column(
                                 [
                                     ft.Text(
-                                        product["name"],
+                                        product.get("name") or "Product",
                                         weight=ft.FontWeight.BOLD
                                     ),
                                     ft.Text(
-                                        f"{money(product['price'])}"
+                                        f"{safe_money(product.get('price'))}"
                                         f" · Stock {product.get('stock_quantity', 0)}",
                                         size=12,
                                         color=MUTED
@@ -682,9 +758,9 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
         products_col
     )
 
-    # =========================================================
+    # =====================================================
     # CUSTOMERS
-    # =========================================================
+    # =====================================================
 
     customers_col = ft.Column(spacing=10)
 
@@ -728,7 +804,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                     ),
                     ft.Text(
                         f"Orders: {customer.get('orders', 0)}"
-                        f" · Paid: {money(customer.get('spent'))}"
+                        f" · Paid: {safe_money(customer.get('spent'))}"
                     )
                 ],
                 tight=True,
@@ -800,7 +876,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                                     ft.Text(
                                         f"{customer.get('phone') or 'No phone'}"
                                         f" · {customer.get('orders', 0)} orders"
-                                        f" · {money(customer.get('spent'))}",
+                                        f" · {safe_money(customer.get('spent'))}",
                                         size=12,
                                         color=MUTED
                                     )
@@ -844,9 +920,9 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
         customers_col
     )
 
-    # =========================================================
+    # =====================================================
     # NOTIFICATIONS
-    # =========================================================
+    # =====================================================
 
     def send_notification_dialog(customer_id=None, name=""):
 
@@ -865,6 +941,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
         )
 
         def send(e):
+
             try:
                 result = pharmacy.send_notification(
                     title.value or "",
@@ -876,7 +953,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
 
                 notify(
                     page,
-                    f"Notification sent to {result} customer(s)."
+                    f"Notification request completed. Result: {result}"
                 )
 
             except Exception as ex:
@@ -900,110 +977,107 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                     "Cancel",
                     lambda e: close_dialog(page, dialog)
                 ),
-                primary_button("Send", send)
+                primary_button(
+                    "Send",
+                    send
+                )
             ]
         )
 
         open_dialog(page, dialog)
 
-    # =========================================================
+    # =====================================================
     # SUPPORT INBOX
-    # =========================================================
+    # =====================================================
 
-    def open_inbox():
+    inbox_list = ft.Column(spacing=8)
 
-        listing = ft.Column(spacing=8)
+    @guard
+    def load_inbox(e=None):
 
-        @guard
-        def load(e=None):
+        rows = []
 
-            rows = []
+        for thread in pharmacy.support_threads():
 
-            for thread in pharmacy.support_threads():
+            customer_id = thread.get("customer_id")
+            name = thread.get("name") or "Customer"
 
-                rows.append(
-                    ft.Container(
-                        content=ft.Row(
-                            [
-                                ft.Column(
-                                    [
-                                        ft.Text(
-                                            thread["name"],
-                                            weight=ft.FontWeight.BOLD
-                                        ),
-                                        ft.Text(
-                                            thread["last_body"],
-                                            size=12,
-                                            color=MUTED,
-                                            max_lines=1,
-                                            overflow=ft.TextOverflow.ELLIPSIS
-                                        ),
-                                        ft.Text(
-                                            fmt_dt(thread["last_at"]),
-                                            size=10,
-                                            color=MUTED
-                                        )
-                                    ],
-                                    expand=True,
-                                    spacing=2
-                                ),
-
-                                (
-                                    pill(
-                                        f"{thread['unread']} new",
-                                        ft.Colors.RED_700
+            rows.append(
+                ft.Container(
+                    content=ft.Row(
+                        [
+                            ft.Column(
+                                [
+                                    ft.Text(
+                                        name,
+                                        weight=ft.FontWeight.BOLD
+                                    ),
+                                    ft.Text(
+                                        thread.get("last_body") or "",
+                                        size=12,
+                                        color=MUTED,
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS
+                                    ),
+                                    ft.Text(
+                                        fmt_dt(thread.get("last_at")),
+                                        size=10,
+                                        color=MUTED
                                     )
-                                    if thread["unread"]
-                                    else ft.Container()
-                                )
-                            ],
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER
-                        ),
-                        padding=12,
-                        bgcolor=WHITE,
-                        border_radius=14,
-                        on_click=lambda e, t=thread:
-                        open_thread(
-                            t["customer_id"],
-                            t["name"]
-                        )
-                    )
-                )
+                                ],
+                                expand=True,
+                                spacing=2
+                            ),
 
-            listing.controls = rows or [
-                empty_state(
-                    ft.Icons.SUPPORT_AGENT,
-                    "No support conversations yet."
+                            (
+                                pill(
+                                    f"{thread.get('unread', 0)} new",
+                                    ft.Colors.RED_700
+                                )
+                                if thread.get("unread", 0)
+                                else ft.Container()
+                            )
+                        ],
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER
+                    ),
+                    padding=12,
+                    bgcolor=WHITE,
+                    border_radius=14,
+                    on_click=lambda e, cid=customer_id, n=name:
+                    open_thread(cid, n)
+                )
+            )
+
+        inbox_list.controls = rows or [
+            empty_state(
+                ft.Icons.SUPPORT_AGENT,
+                "No support conversations yet."
+            )
+        ]
+
+        page.update()
+        load_counts()
+
+    inbox_view = tab_view(
+        ft.Row(
+            [
+                ft.Text(
+                    "Customer conversations",
+                    color=MUTED,
+                    expand=True
+                ),
+                ft.IconButton(
+                    ft.Icons.REFRESH,
+                    on_click=load_inbox
                 )
             ]
+        ),
+        inbox_list
+    )
 
-            page.update()
-            load_counts()
-
-        shell().open_page(
-            "Support inbox",
-            tab_view(
-                ft.Row(
-                    [
-                        ft.Text(
-                            "Customer conversations",
-                            color=MUTED,
-                            expand=True
-                        ),
-                        ft.IconButton(
-                            ft.Icons.REFRESH,
-                            on_click=load
-                        )
-                    ]
-                ),
-                listing
-            ),
-            load
-        )
-
-    # =========================================================
+    # =====================================================
     # SUPPORT CHAT
-    # =========================================================
+    # =====================================================
 
     def open_thread(customer_id, name):
 
@@ -1017,54 +1091,60 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
         message_box = ft.TextField(
             hint_text="Type your reply...",
             expand=True,
-            border_radius=20,
-            on_submit=lambda e: send()
+            border_radius=20
         )
 
-        @guard
         def load(e=None):
 
-            messages = pharmacy.support_messages(
-                customer_id
-            )
-
-            chat.controls = [
-                bubble(
-                    message["body"],
-                    message["sender_role"] == "admin",
-                    fmt_dt(message["created_at"])
-                )
-                for message in messages
-            ] or [
-                empty_state(
-                    ft.Icons.CHAT_BUBBLE_OUTLINE,
-                    "No messages yet."
-                )
-            ]
-
-            page.update()
-
-            unread = any(
-                message["sender_role"] == "customer"
-                and not message.get("is_read")
-                for message in messages
-            )
-
-            if unread:
-                pharmacy.mark_thread_read_admin(
+            try:
+                messages = pharmacy.support_messages(
                     customer_id
                 )
-                load_counts()
 
-        def send():
+                chat.controls = [
+                    bubble(
+                        message.get("body") or "",
+                        message.get("sender_role") == "admin",
+                        fmt_dt(message.get("created_at"))
+                    )
+                    for message in messages
+                ] or [
+                    empty_state(
+                        ft.Icons.CHAT_BUBBLE_OUTLINE,
+                        "No messages yet."
+                    )
+                ]
+
+                unread = any(
+                    message.get("sender_role") == "customer"
+                    and not message.get("is_read")
+                    for message in messages
+                )
+
+                if unread:
+                    pharmacy.mark_thread_read_admin(
+                        customer_id
+                    )
+                    load_counts()
+
+                page.update()
+
+            except Exception as ex:
+                notify(page, str(ex), True)
+
+        def send(e=None):
+
             try:
-                text = (message_box.value or "").strip()
+                text = (
+                    message_box.value or ""
+                ).strip()
 
                 if not text:
                     return
 
+                # Correct PharmacyService signature:
+                # admin_reply(customer_id, body)
                 pharmacy.admin_reply(
-                    uid,
                     customer_id,
                     text
                 )
@@ -1074,6 +1154,8 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
 
             except Exception as ex:
                 notify(page, str(ex), True)
+
+        message_box.on_submit = send
 
         shell().open_page(
             name,
@@ -1101,7 +1183,7 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                             ft.IconButton(
                                 ft.Icons.SEND,
                                 icon_color=BLUE,
-                                on_click=lambda e: send()
+                                on_click=send
                             )
                         ]
                     )
@@ -1112,9 +1194,9 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
             load
         )
 
-    # =========================================================
+    # =====================================================
     # HISTORY
-    # =========================================================
+    # =====================================================
 
     def open_history():
 
@@ -1178,9 +1260,9 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
             load
         )
 
-    # =========================================================
+    # =====================================================
     # ADMIN PROFILE
-    # =========================================================
+    # =====================================================
 
     def open_profile():
 
@@ -1213,9 +1295,11 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
                     user.get("address") or ""
                 )
 
-                user.update(row)
+                if isinstance(row, dict):
+                    user.update(row)
 
                 notify(page, "Profile updated.")
+                page.update()
 
             except Exception as ex:
                 notify(page, str(ex), True)
@@ -1316,9 +1400,9 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
             profile_content
         )
 
-    # =========================================================
+    # =====================================================
     # MORE MENU
-    # =========================================================
+    # =====================================================
 
     more_view = tab_view(
         heading("More"),
@@ -1360,9 +1444,9 @@ def admin_dashboard(page, user, pharmacy, logout, auth=None):
         )
     )
 
-    # =========================================================
+    # =====================================================
     # MAIN NAVIGATION
-    # =========================================================
+    # =====================================================
 
     tabs = [
         {
