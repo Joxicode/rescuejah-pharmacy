@@ -32,7 +32,8 @@ class PharmacyService:
 
     @staticmethod
     def _rows(response):
-        return getattr(response, "data", None) or []
+        data = getattr(response, "data", None)
+        return data if isinstance(data, list) else []
 
     @staticmethod
     def _one(response):
@@ -61,6 +62,20 @@ class PharmacyService:
 
         return value
 
+    @staticmethod
+    def _safe_float(value):
+        try:
+            return float(value or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @staticmethod
+    def _safe_int(value):
+        try:
+            return int(value or 0)
+        except (TypeError, ValueError):
+            return 0
+
     def _profiles(self, ids):
         ids = list({str(i) for i in ids if i})
 
@@ -74,7 +89,34 @@ class PharmacyService:
             .execute()
         )
 
-        return {p["id"]: p for p in rows}
+        return {str(p["id"]): p for p in rows if p.get("id")}
+
+    def _current_user_id(self):
+        """
+        Read the authenticated Supabase user.
+        Never accept a sender ID supplied by the UI.
+        """
+
+        response = self.db.auth.get_user()
+        user = getattr(response, "user", None)
+
+        if user is None:
+            data = getattr(response, "data", None)
+
+            if isinstance(data, dict):
+                user = data.get("user")
+
+        user_id = getattr(user, "id", None)
+
+        if not user_id and isinstance(user, dict):
+            user_id = user.get("id")
+
+        if not user_id:
+            raise PermissionError(
+                "Your session has expired. Sign in again."
+            )
+
+        return str(user_id)
 
     # =====================================================
     # PRODUCTS AND CATEGORIES
@@ -89,7 +131,10 @@ class PharmacyService:
         )
 
         if search and search.strip():
-            query = query.ilike("name", f"%{search.strip()}%")
+            query = query.ilike(
+                "name",
+                f"%{search.strip()}%"
+            )
 
         return self._rows(query.execute())
 
@@ -137,7 +182,9 @@ class PharmacyService:
                 raise ValueError("Invalid product quantity.")
 
             if quantity < 1 or quantity > 100:
-                raise ValueError("Product quantity must be between 1 and 100.")
+                raise ValueError(
+                    "Product quantity must be between 1 and 100."
+                )
 
             clean_items.append({
                 "product_id": product_id,
@@ -145,12 +192,16 @@ class PharmacyService:
             })
 
         if len(clean_items) > 30:
-            raise ValueError("A maximum of 30 products can be ordered at once.")
+            raise ValueError(
+                "A maximum of 30 products can be ordered at once."
+            )
 
         product_ids = [x["product_id"] for x in clean_items]
 
         if len(product_ids) != len(set(product_ids)):
-            raise ValueError("Your cart contains duplicate products.")
+            raise ValueError(
+                "Your cart contains duplicate products."
+            )
 
         result = self.db.rpc(
             "pharmacy_create_order",
@@ -180,7 +231,10 @@ class PharmacyService:
         )
 
     def cancel_order(self, order_id):
-        order_id = self._required(order_id, "Order ID is required.")
+        order_id = self._required(
+            order_id,
+            "Order ID is required."
+        )
 
         result = self.db.rpc(
             "pharmacy_cancel_order",
@@ -205,7 +259,7 @@ class PharmacyService:
         if not data:
             raise PermissionError(
                 "Order status was not saved. "
-                "Check your staff/admin permissions and migration 002."
+                "Check staff/admin permissions and migration 002."
             )
 
         return data
@@ -229,7 +283,7 @@ class PharmacyService:
 
         for row in rows:
             row["customer"] = profiles.get(
-                row.get("customer_id"), {}
+                str(row.get("customer_id")), {}
             )
 
         return rows
@@ -253,27 +307,37 @@ class PharmacyService:
         }
 
         if not file_name or "." not in file_name:
-            raise ValueError("Select a valid prescription file.")
+            raise ValueError(
+                "Select a valid prescription file."
+            )
 
         suffix = "." + file_name.rsplit(".", 1)[-1].lower()
 
         if suffix not in allowed:
-            raise ValueError("Upload a PDF, JPG or PNG prescription.")
+            raise ValueError(
+                "Upload a PDF, JPG or PNG prescription."
+            )
 
         if content_type not in (
             "application/octet-stream",
             allowed[suffix],
         ):
-            raise ValueError("The selected file type is invalid.")
+            raise ValueError(
+                "The selected file type is invalid."
+            )
 
         with open(file_path, "rb") as stream:
             payload = stream.read(8 * 1024 * 1024 + 1)
 
         if not payload:
-            raise ValueError("The selected file is empty.")
+            raise ValueError(
+                "The selected file is empty."
+            )
 
         if len(payload) > 8 * 1024 * 1024:
-            raise ValueError("Prescription file must be 8 MB or smaller.")
+            raise ValueError(
+                "Prescription file must be 8 MB or smaller."
+            )
 
         object_path = f"{user_id}/{uuid4().hex}{suffix}"
 
@@ -289,12 +353,14 @@ class PharmacyService:
         )
 
         try:
-            self.db.table("pharmacy_prescriptions").insert({
+            self.db.table(
+                "pharmacy_prescriptions"
+            ).insert({
                 "customer_id": user_id,
                 "private_object_path": object_path,
             }).execute()
+
         except Exception:
-            # Avoid leaving an unreferenced uploaded file.
             try:
                 self.db.storage.from_(
                     "pharmacy-prescriptions"
@@ -312,7 +378,10 @@ class PharmacyService:
         ).create_signed_url(object_path, 300)
 
         if isinstance(result, dict):
-            return result.get("signedURL") or result.get("signedUrl")
+            return (
+                result.get("signedURL")
+                or result.get("signedUrl")
+            )
 
         return None
 
@@ -331,7 +400,7 @@ class PharmacyService:
 
         for row in rows:
             row["pharmacy_profiles"] = profiles.get(
-                row.get("customer_id"), {}
+                str(row.get("customer_id")), {}
             )
 
         return rows
@@ -344,7 +413,9 @@ class PharmacyService:
         notes=""
     ):
         if status not in ("approved", "rejected"):
-            raise ValueError("Choose approved or rejected.")
+            raise ValueError(
+                "Choose approved or rejected."
+            )
 
         pharmacist_id = self._required(
             pharmacist_id,
@@ -368,7 +439,7 @@ class PharmacyService:
         if not data:
             raise PermissionError(
                 "Prescription review was not saved. "
-                "Check your pharmacist permissions and migration 001."
+                "Check pharmacist permissions and migration 001."
             )
 
         return data
@@ -400,14 +471,18 @@ class PharmacyService:
         payment = self._rpc_one(result)
 
         if not payment:
-            raise RuntimeError("Payment submission failed.")
+            raise RuntimeError(
+                "Payment submission failed."
+            )
 
         return payment
 
     def my_payments(self, user_id):
         return self._rows(
             self.db.table("pharmacy_payments")
-            .select("*, pharmacy_orders(total_amount,status)")
+            .select(
+                "*, pharmacy_orders(total_amount,status)"
+            )
             .eq("customer_id", user_id)
             .order("created_at", desc=True)
             .execute()
@@ -418,7 +493,9 @@ class PharmacyService:
 
         rows = self._rows(
             self.db.table("pharmacy_payments")
-            .select("*, pharmacy_orders(id,total_amount,status,customer_id)")
+            .select(
+                "*, pharmacy_orders(id,total_amount,status,customer_id)"
+            )
             .order("created_at", desc=True)
             .limit(limit)
             .execute()
@@ -429,8 +506,15 @@ class PharmacyService:
         )
 
         for row in rows:
+            order = row.get("pharmacy_orders") or {}
+
+            customer_id = (
+                row.get("customer_id")
+                or order.get("customer_id")
+            )
+
             row["customer"] = profiles.get(
-                row.get("customer_id"), {}
+                str(customer_id), {}
             )
 
         return rows
@@ -453,7 +537,9 @@ class PharmacyService:
         payment = self._rpc_one(result)
 
         if not payment:
-            raise RuntimeError("Payment review could not be completed.")
+            raise RuntimeError(
+                "Payment review could not be completed."
+            )
 
         return payment
 
@@ -474,10 +560,14 @@ class PharmacyService:
                 str(preferred_date).strip()
             )
         except (ValueError, TypeError):
-            raise ValueError("Enter the date as YYYY-MM-DD.")
+            raise ValueError(
+                "Enter the date as YYYY-MM-DD."
+            )
 
         if chosen < date.today():
-            raise ValueError("Choose today or a future date.")
+            raise ValueError(
+                "Choose today or a future date."
+            )
 
         location = self._required(
             location,
@@ -485,22 +575,26 @@ class PharmacyService:
         )
 
         return self._rows(
-            self.db.table("pharmacy_diagnostic_bookings")
-            .insert({
+            self.db.table(
+                "pharmacy_diagnostic_bookings"
+            ).insert({
                 "customer_id": customer_id,
                 "service_id": service_id,
                 "preferred_date": chosen.isoformat(),
                 "location": location,
                 "notes": (notes or "").strip(),
                 "status": "requested",
-            })
-            .execute()
+            }).execute()
         )
 
     def my_bookings(self, customer_id):
         return self._rows(
-            self.db.table("pharmacy_diagnostic_bookings")
-            .select("*, pharmacy_diagnostic_services(name,price,provider_type)")
+            self.db.table(
+                "pharmacy_diagnostic_bookings"
+            )
+            .select(
+                "*, pharmacy_diagnostic_services(name,price,provider_type)"
+            )
             .eq("customer_id", customer_id)
             .order("created_at", desc=True)
             .execute()
@@ -577,7 +671,7 @@ class PharmacyService:
 
         for row in rows:
             row["sender"] = profiles.get(
-                row.get("sender_id"), {}
+                str(row.get("sender_id")), {}
             )
 
         return rows
@@ -611,17 +705,19 @@ class PharmacyService:
         )
 
         if len(body) > 2000:
-            raise ValueError("Message cannot exceed 2,000 characters.")
+            raise ValueError(
+                "Message cannot exceed 2,000 characters."
+            )
 
         return self._rows(
-            self.db.table("pharmacy_support_messages")
-            .insert({
+            self.db.table(
+                "pharmacy_support_messages"
+            ).insert({
                 "customer_id": customer_id,
                 "sender_id": customer_id,
                 "sender_role": "customer",
                 "body": body,
-            })
-            .execute()
+            }).execute()
         )
 
     def support_threads(self):
@@ -645,23 +741,35 @@ class PharmacyService:
             if not customer_id:
                 continue
 
-            if customer_id not in threads:
-                threads[customer_id] = {
+            key = str(customer_id)
+
+            if key not in threads:
+                customer = profiles.get(key, {})
+
+                threads[key] = {
                     "customer_id": customer_id,
-                    "customer": profiles.get(customer_id, {}),
+                    "customer": customer,
+                    "name": (
+                        customer.get("full_name")
+                        or customer.get("phone")
+                        or "Customer"
+                    ),
                     "messages": [],
                     "unread": 0,
                     "last_message": row,
+                    "last_body": row.get("body") or "",
+                    "last_at": row.get("created_at"),
                     "created_at": row.get("created_at"),
                 }
 
-            threads[customer_id]["messages"].append(row)
+            thread = threads[key]
+            thread["messages"].append(row)
 
             if (
                 row.get("sender_role") == "customer"
                 and not row.get("is_read")
             ):
-                threads[customer_id]["unread"] += 1
+                thread["unread"] += 1
 
         return list(threads.values())
 
@@ -678,7 +786,9 @@ class PharmacyService:
 
     def mark_thread_read_admin(self, customer_id):
         return self._rows(
-            self.db.table("pharmacy_support_messages")
+            self.db.table(
+                "pharmacy_support_messages"
+            )
             .update({"is_read": True})
             .eq("customer_id", customer_id)
             .eq("sender_role", "customer")
@@ -687,49 +797,35 @@ class PharmacyService:
         )
 
     def admin_reply(self, customer_id, body):
+        """
+        The UI must call:
+            pharmacy.admin_reply(customer_id, body)
+
+        Sender identity comes from the authenticated session.
+        """
+
         body = self._required(
             body,
             "Enter a reply."
         )
 
         if len(body) > 2000:
-            raise ValueError("Message cannot exceed 2,000 characters.")
+            raise ValueError(
+                "Message cannot exceed 2,000 characters."
+            )
+
+        sender_id = self._current_user_id()
 
         return self._rows(
-            self.db.table("pharmacy_support_messages")
-            .insert({
+            self.db.table(
+                "pharmacy_support_messages"
+            ).insert({
                 "customer_id": customer_id,
-                "sender_id": self._current_user_id(),
+                "sender_id": sender_id,
                 "sender_role": "admin",
                 "body": body,
-            })
-            .execute()
+            }).execute()
         )
-
-    def _current_user_id(self):
-        """
-        Read the authenticated Supabase user.
-        Never accept a sender ID supplied by the UI.
-        """
-        response = self.db.auth.get_user()
-
-        user = getattr(response, "user", None)
-
-        if user is None:
-            data = getattr(response, "data", None)
-
-            if isinstance(data, dict):
-                user = data.get("user")
-
-        user_id = getattr(user, "id", None)
-
-        if not user_id and isinstance(user, dict):
-            user_id = user.get("id")
-
-        if not user_id:
-            raise PermissionError("Your session has expired. Sign in again.")
-
-        return user_id
 
     # =====================================================
     # REMINDERS
@@ -756,7 +852,9 @@ class PharmacyService:
         )
 
         if len(title) > 150:
-            raise ValueError("Reminder title is too long.")
+            raise ValueError(
+                "Reminder title is too long."
+            )
 
         return self._rows(
             self.db.table("pharmacy_reminders")
@@ -766,8 +864,7 @@ class PharmacyService:
                 "note": (note or "").strip(),
                 "remind_time": remind_time,
                 "is_active": True,
-            })
-            .execute()
+            }).execute()
         )
 
     def set_reminder_active(self, reminder_id, value):
@@ -808,7 +905,7 @@ class PharmacyService:
         if phone and len(phone.strip()) > 30:
             raise ValueError("Phone number is too long.")
 
-        return self._rows(
+        result = (
             self.db.table("pharmacy_profiles")
             .update({
                 "full_name": full_name,
@@ -819,14 +916,38 @@ class PharmacyService:
             .execute()
         )
 
+        profile = self._one(result)
+
+        if not profile:
+            raise PermissionError(
+                "Profile was not updated. Check your account permissions."
+            )
+
+        return profile
+
     # =====================================================
     # ADMIN DASHBOARD
     # =====================================================
 
     def admin_summary(self):
+        """
+        Returns every metric required by the admin dashboard.
+
+        Expected dashboard keys:
+            orders
+            pending
+            revenue
+            customers
+            pending_payments
+            unread_support
+            low_stock
+        """
+
         orders = self._rows(
             self.db.table("pharmacy_orders")
-            .select("id,status,payment_status,total_amount")
+            .select(
+                "id,status,payment_status,total_amount"
+            )
             .execute()
         )
 
@@ -837,20 +958,50 @@ class PharmacyService:
             .execute()
         )
 
+        payments = self._rows(
+            self.db.table("pharmacy_payments")
+            .select("id,status")
+            .eq("status", "pending")
+            .execute()
+        )
+
+        customers = self._rows(
+            self.db.table("pharmacy_profiles")
+            .select("id")
+            .eq("role", "customer")
+            .execute()
+        )
+
+        unread_support = self.unread_support_admin()
+
         return {
             "orders": len(orders),
+
             "pending": sum(
-                1 for x in orders
-                if x.get("status") == "pending"
+                1 for order in orders
+                if order.get("status") == "pending"
             ),
+
             "revenue": sum(
-                float(x.get("total_amount") or 0)
-                for x in orders
-                if x.get("payment_status") == "paid"
+                self._safe_float(order.get("total_amount"))
+                for order in orders
+                if order.get("payment_status") in (
+                    "paid",
+                    "confirmed",
+                )
             ),
+
+            "customers": len(customers),
+
+            "pending_payments": len(payments),
+
+            "unread_support": unread_support,
+
             "low_stock": sum(
-                1 for x in products
-                if int(x.get("stock_quantity") or 0) <= 5
+                1 for product in products
+                if self._safe_int(
+                    product.get("stock_quantity")
+                ) <= 5
             ),
         }
 
@@ -863,13 +1014,60 @@ class PharmacyService:
         )
 
     def customers(self):
-        return self._rows(
+        customers = self._rows(
             self.db.table("pharmacy_profiles")
-            .select("id,full_name,phone,address,role,created_at")
+            .select(
+                "id,full_name,phone,address,role,created_at"
+            )
             .eq("role", "customer")
             .order("created_at", desc=True)
             .execute()
         )
+
+        orders = self._rows(
+            self.db.table("pharmacy_orders")
+            .select("customer_id,total_amount,payment_status")
+            .execute()
+        )
+
+        customer_stats = {}
+
+        for order in orders:
+            customer_id = order.get("customer_id")
+
+            if not customer_id:
+                continue
+
+            key = str(customer_id)
+
+            if key not in customer_stats:
+                customer_stats[key] = {
+                    "orders": 0,
+                    "spent": 0.0,
+                }
+
+            customer_stats[key]["orders"] += 1
+
+            if order.get("payment_status") in (
+                "paid",
+                "confirmed",
+            ):
+                customer_stats[key]["spent"] += (
+                    self._safe_float(
+                        order.get("total_amount")
+                    )
+                )
+
+        for customer in customers:
+            stats = customer_stats.get(
+                str(customer.get("id")),
+                {"orders": 0, "spent": 0.0}
+            )
+
+            customer["orders"] = stats["orders"]
+            customer["spent"] = stats["spent"]
+
+        return customers
 
     def save_product(self, data, product_id=None):
         name = self._required(
@@ -878,38 +1076,56 @@ class PharmacyService:
         )
 
         if len(name) > 200:
-            raise ValueError("Product name is too long.")
+            raise ValueError(
+                "Product name is too long."
+            )
 
         try:
             price = round(
-                float(str(data.get("price")).replace(",", "")),
+                float(
+                    str(data.get("price")).replace(",", "")
+                ),
                 2
             )
         except (TypeError, ValueError):
-            raise ValueError("Enter a valid product price.")
+            raise ValueError(
+                "Enter a valid product price."
+            )
 
         try:
             stock = int(
-                str(data.get("stock_quantity") or 0).strip()
+                str(
+                    data.get("stock_quantity") or 0
+                ).strip()
             )
         except (TypeError, ValueError):
-            raise ValueError("Stock must be a whole number.")
+            raise ValueError(
+                "Stock must be a whole number."
+            )
 
         if price < 0 or stock < 0:
-            raise ValueError("Price and stock cannot be negative.")
+            raise ValueError(
+                "Price and stock cannot be negative."
+            )
 
         if stock > 2147483647:
-            raise ValueError("Stock quantity is too large.")
+            raise ValueError(
+                "Stock quantity is too large."
+            )
 
         clean = {
             "name": name,
-            "description": (data.get("description") or "").strip(),
+            "description": (
+                data.get("description") or ""
+            ).strip(),
             "price": price,
             "stock_quantity": stock,
             "requires_prescription": bool(
                 data.get("requires_prescription")
             ),
-            "is_active": bool(data.get("is_active", True)),
+            "is_active": bool(
+                data.get("is_active", True)
+            ),
         }
 
         category_id = data.get("category_id")
@@ -937,4 +1153,3 @@ class PharmacyService:
             )
 
         return saved
-
