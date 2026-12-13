@@ -20,5 +20,11 @@ services:
         sync: false
       - key: OPENAI_MODEL
         value: gpt-4.1-mini
+      - key: BANK_NAME
+        value: Demo Bank
+      - key: BANK_ACCOUNT_NAME
+        value: RescueJah Pharmacy (Demo)
+      - key: BANK_ACCOUNT_NUMBER
+        value: "0123456789"
       - key: ENVIRONMENT
         value: production
