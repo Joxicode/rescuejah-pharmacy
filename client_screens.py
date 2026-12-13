@@ -1,9 +1,13 @@
-from datetime import date
+import random
+import threading
+import time
+from datetime import date, datetime, timedelta
 
 import flet as ft
 
 from config import settings
-from ui import (BLUE, MUTED, NAVY, WHITE, WHITE70, ChipBar, bubble, build_shell, card, close_dialog, confirm_dialog,
+from ui import (friendly as friendly_text, BLUE, MUTED, NAVY, WHITE, WHITE70, ChipBar, fmt12, human_delta, local_now, next_fire,
+                parse_hhmm, scheduled_today, bubble, build_shell, card, close_dialog, confirm_dialog,
                 empty_state, fmt_dt, fmt_time, heading, menu_tile, money, notify, open_dialog, order_card,
                 outline_button, pill, primary_button, short_id, stat_card, tab_view, text_button, STATUS_COLORS)
 
@@ -15,15 +19,46 @@ TIPS = [
     'Store medicines in a cool, dry place away from children.',
     'Check expiry dates before taking any medicine.',
     'Ask a pharmacist before combining medicines or supplements.',
-    'Wash your hands for at least 20 seconds.',
+    'Wash your hands with soap for at least 20 seconds.',
     'Regular blood pressure checks help catch problems early.',
+    'Aim for 7 to 9 hours of sleep each night.',
+    'Do not share prescription medicines with other people.',
+    'Take medicines at the same time each day to build a routine.',
+    'Keep a list of your medicines and show it at every clinic visit.',
+    'Eat a variety of fruits and vegetables every day.',
+    'Sleep under a treated mosquito net to lower your malaria risk.',
+    'Fever with severe headache or confusion needs urgent medical care.',
+    'Use a measuring spoon or syringe for liquid medicine, not a kitchen spoon.',
+    'Read the label: some medicines should be taken with food, others on an empty stomach.',
+    'Limit salt and sugary drinks to protect your heart.',
+    'Walk or exercise for about 30 minutes on most days.',
+    'Wash fruits and vegetables before eating them.',
+    'Cover your cough or sneeze with your elbow.',
+    'Do not stop blood pressure or diabetes medicine without asking your doctor.',
+    'Keep your vaccinations up to date.',
+    'Throw away expired or unused medicines safely.',
+    'Use sunscreen and shade to protect your skin from strong sun.',
+    'Brush your teeth twice a day and visit a dentist regularly.',
+    'Take regular breaks from screens to rest your eyes.',
+    'Wash your hands before preparing food and after using the toilet.',
+    'Pregnant? Ask a pharmacist or doctor before taking any medicine.',
+    'Stress affects your health. Talk to someone you trust when things get heavy.',
+    'Get tested early for malaria when you have fever; do not guess.',
+    'Painkillers can harm your stomach and kidneys if overused. Follow the dose.',
+    'Store insulin and other fridge medicines exactly as the label says.',
 ]
 
 
 def customer_home(page, user, pharmacy, ai, logout, auth=None):
     uid = user['id']
     cart = {}
-    S = {}
+    S = {'alive': True}
+    W = {'cache': [], 'loaded_at': None, 'dirty': True, 'fired': set(), 'snoozed': []}
+    sign_out = logout
+
+    def logout():
+        S['alive'] = False          # stops the reminder watcher
+        sign_out()
 
     def shell():
         return S['shell']
@@ -45,6 +80,47 @@ def customer_home(page, user, pharmacy, ai, logout, auth=None):
         except Exception:
             pass
 
+    # ------------------------------------------------------------ rotating health tips
+    order = list(range(len(TIPS)))
+    random.shuffle(order)
+    tip = {'n': 0}
+    tip_text = ft.Text(TIPS[order[0]], color=MUTED)
+    tip_count = ft.Text(f'Tip 1 of {len(TIPS)}', size=11, color=MUTED)
+    tip_box = ft.Container(content=ft.Column([tip_text, tip_count], spacing=4), opacity=1, animate_opacity=400)
+
+    def safe_update():
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def next_tip(e=None):
+        tip_box.opacity = 0
+        safe_update()
+        time.sleep(0.4)
+        tip['n'] = (tip['n'] + 1) % len(order)
+        tip_text.value = TIPS[order[tip['n']]]
+        tip_count.value = f"Tip {tip['n'] + 1} of {len(order)}"
+        tip_box.opacity = 1
+        safe_update()
+
+    def tip_loop():
+        """A new health tip every 30 seconds while the app is open."""
+        while S['alive']:
+            time.sleep(30)
+            if not S['alive']:
+                break
+            try:
+                next_tip()
+            except Exception:
+                pass
+
+    tip_card = card(ft.Column([
+        ft.Row([ft.Icon(ft.Icons.LIGHTBULB, color=ft.Colors.AMBER_700),
+                ft.Text('Health tip', weight=ft.FontWeight.BOLD, expand=True),
+                ft.IconButton(ft.Icons.SKIP_NEXT, tooltip='Next tip', icon_color=BLUE, on_click=next_tip)]),
+        tip_box], spacing=6))
+
     # ------------------------------------------------------------ dashboard
     dash = ft.Column(spacing=12, scroll=ft.ScrollMode.AUTO, expand=True,
                      horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
@@ -59,9 +135,12 @@ def customer_home(page, user, pharmacy, ai, logout, auth=None):
         active = [o for o in orders if o.get('status') in ACTIVE]
         unread = pharmacy.unread_notifications(uid)
         rems = [r for r in pharmacy.reminders(uid) if r.get('is_active')]
+        W['cache'], W['loaded_at'], W['dirty'] = pharmacy.reminders(uid), local_now(), False
         first = (user.get('full_name') or 'there').split(' ')[0]
-        rows = [ft.Text(f'• {fmt_time(r["remind_time"])}  {r["title"]}') for r in rems[:4]] or \
-               [ft.Text('No reminders set.', color=MUTED)]
+        now = local_now()
+        rems.sort(key=lambda r: next_fire(r['remind_time'], now))
+        rows = [ft.Text(f"• {fmt12(r['remind_time'])}  {r['title']}  (in {human_delta(next_fire(r['remind_time'], now) - now)})")
+                for r in rems[:4]] or [ft.Text('No reminders set. Tap the alarm icon to add one.', color=MUTED)]
         recent = [order_card(o) for o in orders[:2]]
         dash.controls = [
             ft.Container(
@@ -85,9 +164,7 @@ def customer_home(page, user, pharmacy, ai, logout, auth=None):
             card(ft.Column(rows, spacing=4)),
             heading('Recent orders', 16),
             *(recent or [empty_state(ft.Icons.RECEIPT_LONG, 'No orders yet. Visit the shop to get started.')]),
-            card(ft.Column([ft.Row([ft.Icon(ft.Icons.LIGHTBULB, color=ft.Colors.AMBER_700),
-                                    ft.Text('Health tip', weight=ft.FontWeight.BOLD)]),
-                            ft.Text(TIPS[date.today().weekday() % len(TIPS)], color=MUTED)], spacing=6)),
+            tip_card,
         ]
         page.update()
         load_counts()
@@ -493,67 +570,162 @@ def customer_home(page, user, pharmacy, ai, logout, auth=None):
             ft.Row([box, ft.IconButton(ft.Icons.SEND, icon_color=BLUE, on_click=lambda e: send())]),
         ], expand=True, spacing=6), load)
 
+    # ------------------------------------------------------------ reminders (page + live alerts)
+    def remaining_today():
+        now = local_now()
+        return sum(1 for r in W['cache'] if r.get('is_active') and scheduled_today(r['remind_time'], now) > now)
+
+    def update_alarm_badge():
+        try:
+            shell().set_badge('reminders', remaining_today())
+        except Exception:
+            pass
+
+    def show_alert(r):
+        """Pop-up shown when a reminder is due (and by the 'Test alert' button)."""
+        def got_it(e):
+            close_dialog(page, dlg)
+
+        def snooze(e):
+            close_dialog(page, dlg)
+            W['snoozed'].append((local_now() + timedelta(minutes=10), r))
+            notify(page, 'Snoozed for 10 minutes.')
+
+        dlg = ft.AlertDialog(
+            modal=True, title=ft.Text('⏰ Reminder'),
+            content=ft.Column([
+                ft.Text(r.get('title') or 'Reminder', size=18, weight=ft.FontWeight.BOLD),
+                ft.Text(r.get('note') or '', color=MUTED, visible=bool(r.get('note'))),
+                ft.Text(fmt12(r['remind_time']) if r.get('remind_time') else '', size=12, color=MUTED),
+            ], tight=True, width=300),
+            actions=[text_button('Snooze 10 min', snooze), primary_button('Got it', got_it)])
+        open_dialog(page, dlg)
+
+    def watcher():
+        """Checks every 20 s while the app is open; shows an alert when a reminder time arrives."""
+        while S['alive']:
+            try:
+                now = local_now()
+                if W['dirty'] or W['loaded_at'] is None or (now - W['loaded_at']).total_seconds() > 60:
+                    W['cache'], W['loaded_at'], W['dirty'] = pharmacy.reminders(uid), now, False
+                for r in W['cache']:
+                    if not r.get('is_active'):
+                        continue
+                    due = scheduled_today(r['remind_time'], now)
+                    key = (r['id'], now.date().isoformat())
+                    if due <= now < due + timedelta(minutes=10) and key not in W['fired']:
+                        W['fired'].add(key)
+                        created = r.get('created_at')
+                        try:
+                            made = datetime.fromisoformat(str(created).replace('Z', '+00:00')) if created else None
+                        except ValueError:
+                            made = None
+                        if made and made > due:          # created after today's time: starts tomorrow
+                            continue
+                        show_alert(r)
+                for item in list(W['snoozed']):
+                    if now >= item[0]:
+                        W['snoozed'].remove(item)
+                        show_alert(item[1])
+                update_alarm_badge()
+                page.update()
+            except Exception:
+                if not S['alive']:
+                    break
+            time.sleep(20)
+
+    def start_watcher():
+        for job in (watcher, tip_loop):
+            if hasattr(page, 'run_thread'):
+                page.run_thread(job)
+            else:
+                threading.Thread(target=job, daemon=True).start()
+
     def open_reminders():
         listing = ft.Column(spacing=8)
 
         @guard
         def load():
             rows = pharmacy.reminders(uid)
+            W['cache'], W['loaded_at'], W['dirty'] = rows, local_now(), False
+            now = local_now()
             cards = []
             for r in rows:
-                sw = ft.Switch(value=bool(r.get('is_active')),
-                               on_change=lambda e, rid=r['id']: toggle(rid, e.control.value))
+                active = bool(r.get('is_active'))
+                when = next_fire(r['remind_time'], now)
+                sub = f"Next: in {human_delta(when - now)}" if active else 'Paused'
+                sw = ft.Switch(value=active, on_change=lambda e, rid=r['id']: toggle(rid, e.control.value))
                 cards.append(card(ft.Row([
-                    ft.Column([ft.Text(f"{fmt_time(r['remind_time'])} · {r['title']}", weight=ft.FontWeight.BOLD),
-                               ft.Text(r.get('note') or '', size=12, color=MUTED, visible=bool(r.get('note')))],
-                              expand=True, spacing=2),
+                    ft.Column([ft.Text(f"{fmt12(r['remind_time'])} · {r['title']}", weight=ft.FontWeight.BOLD),
+                               ft.Text(r.get('note') or '', size=12, color=MUTED, visible=bool(r.get('note'))),
+                               ft.Text(sub, size=11, color=BLUE if active else MUTED)], expand=True, spacing=2),
                     sw,
                     ft.IconButton(ft.Icons.DELETE_OUTLINE, icon_color=ft.Colors.RED_700,
                                   on_click=lambda e, rid=r['id']: remove(rid)),
                 ], vertical_alignment=ft.CrossAxisAlignment.CENTER)))
-            listing.controls = cards or [empty_state(ft.Icons.ALARM, 'No reminders yet. Tap “Add reminder”.')]
+            listing.controls = cards or [empty_state(ft.Icons.ALARM, 'No reminders yet.\nTap “Add reminder” to create one.')]
+            update_alarm_badge()
             page.update()
 
         def toggle(rid, value):
             try:
                 pharmacy.set_reminder_active(rid, value)
+                W['dirty'] = True
+                load()
             except Exception as ex:
                 notify(page, ex, True)
 
         def remove(rid):
             try:
                 pharmacy.delete_reminder(rid)
+                W['dirty'] = True
                 load()
             except Exception as ex:
                 notify(page, ex, True)
 
         def add_dialog(e=None):
-            title = ft.TextField(label='Reminder (e.g. Take Vitamin C)')
-            at = ft.TextField(label='Time (HH:MM, 24-hour)', value='08:00')
+            title = ft.TextField(label='What should we remind you about?', hint_text='e.g. Take Vitamin C')
+            at = ft.TextField(label='Time', value='08:00', hint_text='08:30, 8:30 pm or 20:15')
             note = ft.TextField(label='Note (optional)')
             err = ft.Text('', color=ft.Colors.RED_700, size=12)
+
+            def pick(value):
+                at.value = value
+                page.update()
 
             def save(ev):
                 try:
                     pharmacy.add_reminder(uid, title.value or '', at.value or '', note.value or '')
                 except Exception as ex:
-                    err.value = str(ex)
+                    err.value = friendly_text(ex)
                     page.update()
                     return
                 close_dialog(page, dlg)
+                W['dirty'] = True
+                notify(page, 'Reminder saved. We will alert you at that time while the app is open.')
                 load()
 
-            dlg = ft.AlertDialog(modal=True, title=ft.Text('Add reminder'),
-                                 content=ft.Column([title, at, note, err], tight=True, width=320),
-                                 actions=[text_button('Cancel', lambda ev: close_dialog(page, dlg)),
-                                          primary_button('Save', save)])
+            dlg = ft.AlertDialog(
+                modal=True, title=ft.Text('Add reminder'),
+                content=ft.Column([
+                    title, at,
+                    ft.Row([text_button('Morning', lambda ev: pick('08:00')),
+                            text_button('Afternoon', lambda ev: pick('14:00')),
+                            text_button('Evening', lambda ev: pick('20:00'))], wrap=True, spacing=0),
+                    note, err], tight=True, width=320),
+                actions=[text_button('Cancel', lambda ev: close_dialog(page, dlg)), primary_button('Save', save)])
             open_dialog(page, dlg)
+
+        def test_alert(e=None):
+            show_alert({'title': 'Test reminder', 'note': 'This is how your reminders will appear.',
+                        'remind_time': local_now().strftime('%H:%M')})
 
         shell().open_page('Reminders', tab_view(
             primary_button('Add reminder', add_dialog, icon=ft.Icons.ADD),
-            ft.Text('Reminders show on your dashboard. Keep the app open or check it at these times.',
-                    size=12, color=MUTED),
-            listing), load)
+            ft.Text('You get a pop-up at the set time while the app is open, and a notification is saved '
+                    'in your bell for reminders you missed.', size=12, color=MUTED),
+            listing,
+            outline_button('Send a test alert', test_alert, icon=ft.Icons.NOTIFICATIONS_ACTIVE)), load)
 
     # ------------------------------------------------------------ profile
     profile_col = ft.Column(spacing=12, scroll=ft.ScrollMode.AUTO, expand=True,
@@ -604,7 +776,6 @@ def customer_home(page, user, pharmacy, ai, logout, auth=None):
             heading('Security', 16), new_pw, outline_button('Change password', change_pw),
             ft.Divider(),
             outline_button('Sign out', lambda e: logout(), icon=ft.Icons.LOGOUT),
-            ft.Text('Your account is separate from RescueJah Savings.', size=11, color=MUTED),
         ]
         page.update()
 
@@ -625,3 +796,4 @@ def customer_home(page, user, pharmacy, ai, logout, auth=None):
     S['shell'] = build_shell(page, 'RescueJah Pharmacy', tabs, logout, actions=actions, after_nav=load_counts)
     refresh_cart()
     S['shell'].select(0)
+    start_watcher()
