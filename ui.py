@@ -1,8 +1,12 @@
 """Shared UI helpers: styling, buttons, dialogs, chips, chat bubbles and the app shell
 (top header with icons, scrolling body, bottom menu, sub-pages)."""
+import re
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import flet as ft
+
+from config import settings
 
 NAVY = '#102A43'
 BLUE = '#1769AA'
@@ -25,7 +29,20 @@ STATUS_COLORS = {
 
 
 # ---------------------------------------------------------------- compat helpers
+def friendly(message):
+    """Turn raw database errors into something a person can act on."""
+    text = str(message)
+    if 'Could not find the table' in text or 'PGRST205' in text or 'does not exist' in text:
+        table = re.search(r"public\.(\w+)", text)
+        return ('Database setup is missing' + (f' for {table.group(1)}' if table else '')
+                + '. Run the latest SQL migrations in Supabase.')
+    if 'permission denied' in text.lower() or '42501' in text:
+        return 'The database refused this action. Run the latest SQL migrations in Supabase.'
+    return text
+
+
 def notify(page, message, error=False):
+    message = friendly(message) if error else message
     bar = ft.SnackBar(content=ft.Text(str(message)), bgcolor=RED if error else ft.Colors.GREEN_700)
     if hasattr(page, 'show_dialog'):          # Flet 1.x
         page.show_dialog(bar)
@@ -103,6 +120,46 @@ def fmt_time(s):
     return str(s or '')[:5]
 
 
+# ---------------------------------------------------------------- time helpers (reminders)
+def local_now():
+    """Current time in the configured time zone (default Africa/Lagos)."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(settings.timezone))
+    except Exception:
+        return datetime.now(timezone(timedelta(hours=1)))   # Lagos is UTC+1, no daylight saving
+
+
+def parse_hhmm(value):
+    hour, minute = str(value)[:5].split(':')
+    return int(hour), int(minute)
+
+
+def fmt12(value):
+    hour, minute = parse_hhmm(value)
+    return f"{(hour % 12) or 12}:{minute:02d} {'AM' if hour < 12 else 'PM'}"
+
+
+def scheduled_today(value, now):
+    hour, minute = parse_hhmm(value)
+    return now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
+def next_fire(value, now):
+    when = scheduled_today(value, now)
+    return when if when > now else when + timedelta(days=1)
+
+
+def human_delta(delta):
+    minutes = max(int(delta.total_seconds() // 60), 0)
+    if minutes < 1:
+        return 'less than a minute'
+    if minutes < 60:
+        return f'{minutes} min'
+    hours, rest = divmod(minutes, 60)
+    return f'{hours}h {rest}m' if rest else f'{hours}h'
+
+
 # ---------------------------------------------------------------- building blocks
 def card(content, **kw):
     return ft.Container(content=content, padding=14, bgcolor=WHITE, border_radius=14, **kw)
@@ -129,6 +186,22 @@ def empty_state(icon, text):
 def tab_view(*controls):
     return ft.Column(list(controls), spacing=12, scroll=ft.ScrollMode.AUTO, expand=True,
                      horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+
+
+def logo(size=72):
+    """RescueJah Pharmacy mark drawn with Flet controls (matches assets/logo.png)."""
+    disc = size * 0.62
+    arm, thick = disc * 0.6, disc * 0.17
+    plus = ft.Stack([
+        ft.Container(width=arm, height=thick, bgcolor=WHITE, border_radius=thick / 2,
+                     left=(disc - arm) / 2, top=(disc - thick) / 2),
+        ft.Container(width=thick, height=arm, bgcolor=WHITE, border_radius=thick / 2,
+                     left=(disc - thick) / 2, top=(disc - arm) / 2),
+    ], width=disc, height=disc)
+    return ft.Container(
+        width=size, height=size, bgcolor=NAVY, border_radius=size * 0.22, alignment=ft.Alignment.CENTER,
+        content=ft.Container(width=disc, height=disc, bgcolor=BLUE, border_radius=disc / 2,
+                             alignment=ft.Alignment.CENTER, content=plus))
 
 
 def stat_card(label, value, icon, color, width=155):
