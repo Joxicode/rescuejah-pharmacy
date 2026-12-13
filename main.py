@@ -6,6 +6,7 @@ from config import settings
 from auth import AuthService
 from pharmacy import PharmacyService
 from ai import AIService
+from ui import notify
 
 # Existing login and pharmacist screens
 from screens import login_screen, pharmacist_dashboard, notify
